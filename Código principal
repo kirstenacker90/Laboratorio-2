@@ -1,0 +1,172 @@
+// Universidad del Valle de Guatemala
+// Electrónica Digital 2
+// Laboratorio 2
+// Kirsten Ackerman - 23853
+
+#include <stdint.h> 
+#include <Arduino.h> 
+
+// Pines
+#define ledBtn1 13
+#define ledBtn2 14
+#define ledBtn3 16
+#define ledBtn4 32
+#define ledTmr1 18
+#define ledTmr2 19
+#define ledTmr3 21
+#define ledTmr4 22
+#define ledAlarma 23
+#define btnInc 25
+#define btnDec 26
+#define btnTouch 33
+#define tiempoTmr 250000 // contiene el tiempo de la alarma del timer
+#define rebote 150 // en 150 ms no debe aceptar otra pulsacion del boton
+#define limiteTouch 30 // valor para detectar cuando tocamos el sensor
+
+// Prototipos de funciones
+void configTimer(void);
+void mostrarBtn(void);
+void mostrarTmr(void);
+void comparar(void);
+void revisarTouch(void);
+
+void IRAM_ATTR ISR_btnInc(void);
+void IRAM_ATTR ISR_btnDec(void);
+void IRAM_ATTR ISR_Timer(void);
+
+volatile uint8_t contBtn = 0;
+volatile uint8_t contTmr = 0;
+volatile unsigned long tiempoIncAnt = 0; // Tiempo anterior de cada boton para realizar el antirrebote
+volatile unsigned long tiempoDecAnt = 0;
+
+uint8_t alarmaAct = LOW; // Guarda el estado actual del LED de alarma
+uint8_t igualAnt = 1; // Evita que una misma coincidencia se detecte muchas veces
+uint8_t touchAnt = 0; // Guarda si el sensor ya fue tocado
+
+// Paso 1. Instanciamos el timer
+hw_timer_t *Timer0_Cfg = NULL;
+void IRAM_ATTR ISR_btnInc(void) {   // ISR del boton para aumentar
+  unsigned long tiempoAct = millis();
+  if ((tiempoAct - tiempoIncAnt) > rebote) {    // Revisa que haya pasado suficiente tiempo desde la ultima pulsacion
+    contBtn++; // aumenta un 1 al contador con botones
+    if (contBtn > 15) {
+      contBtn = 0; // despues de 15 regresa a 0
+    }
+    tiempoIncAnt = tiempoAct;
+  }
+}
+
+void IRAM_ATTR ISR_btnDec(void) {       // ISR del boton para disminuir
+  unsigned long tiempoAct = millis();
+  if ((tiempoAct - tiempoDecAnt) > rebote) {    // Revisa que haya pasado suficiente tiempo desde la ultima pulsacion
+    if (contBtn == 0) {
+      contBtn = 15; // antes de 0 regresa a 15
+    }
+    else {
+      contBtn--;
+    }
+    tiempoDecAnt = tiempoAct;
+  }
+}
+
+void IRAM_ATTR ISR_Timer(void) {    // ISR del timer
+  contTmr++; // aumenta el contador automatico cada 250 ms
+  if (contTmr > 15) {
+    contTmr = 0; // despues de 15 regresa a 0
+  }
+}
+
+void setup() {
+  pinMode(ledBtn1, OUTPUT);     // LEDs del contador con botones
+  pinMode(ledBtn2, OUTPUT);
+  pinMode(ledBtn3, OUTPUT);
+  pinMode(ledBtn4, OUTPUT);
+  pinMode(ledTmr1, OUTPUT);     // LEDs del contador con timer
+  pinMode(ledTmr2, OUTPUT);
+  pinMode(ledTmr3, OUTPUT);
+  pinMode(ledTmr4, OUTPUT);
+  pinMode(ledAlarma, OUTPUT);       // LED que indica cuando los contadores son iguales
+  digitalWrite(ledAlarma, LOW);
+  pinMode(btnInc, INPUT_PULLUP);      // Botones con resistencia pull-up interna
+  pinMode(btnDec, INPUT_PULLUP);
+
+  attachInterrupt(        // Interrupcion del boton para aumentar
+    digitalPinToInterrupt(btnInc),
+    ISR_btnInc,
+    FALLING
+  );
+  attachInterrupt(        // Interrupcion del boton para disminuir
+    digitalPinToInterrupt(btnDec),
+    ISR_btnDec,
+    FALLING
+  );
+  configTimer();
+  mostrarBtn();
+  mostrarTmr();
+}
+
+
+void loop() {
+  revisarTouch(); // revisa si tocamos el sensor
+  comparar(); // revisa continuamente si los contadores son iguales
+  mostrarBtn();
+  mostrarTmr();
+}
+
+void mostrarBtn(void) {     // Muestra el contador controlado por botones
+  digitalWrite(ledBtn1, (contBtn >> 0) & 1); // mueve los bits y toma solamente el ultimo
+  digitalWrite(ledBtn2, (contBtn >> 1) & 1);
+  digitalWrite(ledBtn3, (contBtn >> 2) & 1);
+  digitalWrite(ledBtn4, (contBtn >> 3) & 1);
+}
+
+void mostrarTmr(void) {     // Muestra el contador automatico
+  digitalWrite(ledTmr1, (contTmr >> 0) & 1);
+  digitalWrite(ledTmr2, (contTmr >> 1) & 1);
+  digitalWrite(ledTmr3, (contTmr >> 2) & 1);
+  digitalWrite(ledTmr4, (contTmr >> 3) & 1);
+}
+
+// Compara continuamente el valor de ambos contadores
+void comparar(void) {
+  if (contBtn == contTmr) {
+    if (igualAnt == 0) {        // Solo entra una vez durante cada coincidencia
+      if (alarmaAct == LOW) {       // Cambia el estado del LED de alarma
+        alarmaAct = HIGH;
+      }
+      else {
+        alarmaAct = LOW;
+      }
+      digitalWrite(ledAlarma, alarmaAct);
+      contTmr = 0; // reinicia el contador automatico
+      igualAnt = 1; // indica que esta coincidencia ya fue realizada
+    }
+  }
+  else {
+    igualAnt = 0; // permite detectar la siguiente coincidencia
+}
+
+void revisarTouch(void) {     // Revisa cuando tocamos el sensor capacitivo
+  uint16_t touchAct;
+  touchAct = touchRead(btnTouch);
+  if (touchAct < limiteTouch) {     // Cuando tocamos el sensor el valor disminuye
+    if (touchAnt == 0) {    // Solo entra una vez aunque dejemos el dedo colocado
+      contTmr = 0; // reinicia el contador automatico
+      touchAnt = 1; // guarda que el sensor ya fue tocado
+    }
+  }
+  else {
+    touchAnt = 0; // permite detectar el siguiente toque
+  }
+}
+// Configuracion del timer
+void configTimer(void) {
+  // Paso 2. Configurar id, prescaler y direccion
+  Timer0_Cfg = timerBegin(0, 80, true);     // Con prescaler de 80 cada cuenta equivale a 1 microsegundo
+  // Paso 3. Definir la funcion ISR
+  timerAttachInterrupt(Timer0_Cfg, &ISR_Timer, true);
+  // Paso 4. Definir alarma de 250000 microsegundos o 250 ms
+  timerAlarmWrite(Timer0_Cfg, tiempoTmr, true);
+  // Paso 5. Iniciar alarma
+  timerAlarmEnable(Timer0_Cfg);
+}
